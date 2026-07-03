@@ -4,6 +4,7 @@ import {
   createPatternIncident,
   hasRecentMetricSignal,
 } from "../repositories/github.repository.js";
+import { evaluateCrossSurface001 } from "./cross-surface.js";
 
 const TWENTY_FOUR_HOURS_MINUTES = 24 * 60;
 
@@ -41,6 +42,8 @@ export async function evaluateSupplyChain001(entityId: string): Promise<void> {
   });
 
   console.log(`[supply-chain] SUPPLY_CHAIN_001 incident for entity=${entityId}`);
+
+  void evaluateCrossSurface001(entityId);
 }
 
 /** SUPPLY_CHAIN_002: workflow change + new external domain in same push → CRITICAL */
@@ -81,6 +84,8 @@ export async function evaluateSupplyChain002(params: {
   console.log(
     `[supply-chain] SUPPLY_CHAIN_002 incident entity=${params.entityId} domains=${params.newDomains.join(",")}`,
   );
+
+  void evaluateCrossSurface001(params.entityId);
 }
 
 function syntheticMetric(metric: string, value: number): TriggeredMetric {

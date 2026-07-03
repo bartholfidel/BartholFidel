@@ -1,4 +1,5 @@
 import { getPostgresPool } from "../db/postgres.js";
+import { evaluateCrossSurface001 } from "./cross-surface.js";
 
 const DORMANCY_THRESHOLD_DAYS = 60;
 
@@ -69,6 +70,7 @@ export async function evaluateWeb3Dormancy(entityId: string): Promise<void> {
       console.log(
         `[web3-alerts] incident created for dormant wallet ${entity.name}: dormant for ${dormantDays} days`,
       );
+      void evaluateCrossSurface001(entityId);
     }
   }
 }

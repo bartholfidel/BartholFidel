@@ -1,6 +1,7 @@
 "use client";
 
 import type {
+  CrossSurfaceAlert,
   EntityGraph,
   GraphEdge,
   GraphNode,
@@ -13,8 +14,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   createRelationship,
   deleteRelationship,
+  fetchCrossSurfaceAlerts,
   fetchGraph,
   fetchShortestPath,
+  recordContractDeployment,
+  simulateGithubAnomaly,
 } from "@/lib/api";
 
 // Cytoscape touches the DOM on import, so the canvas must never be server-rendered.
@@ -28,6 +32,7 @@ const GraphCanvas = dynamic(() => import("./GraphCanvas"), {
 });
 
 const RELATIONSHIP_TYPES: { value: RelationshipType; label: string }[] = [
+  { value: "DEPLOYS_TO", label: "Deploys to (repo → contract)" },
   { value: "CROSS_SURFACE", label: "Cross-surface link" },
   { value: "RELATED", label: "Related" },
   { value: "DEPENDS_ON", label: "Depends on" },
@@ -73,11 +78,20 @@ export default function GraphPage(): JSX.Element {
   // Manual relationship
   const [relSource, setRelSource] = useState("");
   const [relTarget, setRelTarget] = useState("");
-  const [relType, setRelType] = useState<RelationshipType>("CROSS_SURFACE");
+  const [relType, setRelType] = useState<RelationshipType>("DEPLOYS_TO");
   const [linking, setLinking] = useState(false);
 
   // Edge selection (for deletion)
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+
+  // Cross-surface incident alerts (Week 8)
+  const [crossAlerts, setCrossAlerts] = useState<CrossSurfaceAlert[]>([]);
+
+  // Cross-surface simulation panel
+  const [simRepoId, setSimRepoId] = useState("");
+  const [simContractId, setSimContractId] = useState("");
+  const [simBusy, setSimBusy] = useState(false);
+  const [simMessage, setSimMessage] = useState<string | null>(null);
 
   const loadGraph = useCallback(async () => {
     setLoading(true);
@@ -92,9 +106,27 @@ export default function GraphPage(): JSX.Element {
     }
   }, []);
 
+  const loadAlerts = useCallback(async () => {
+    try {
+      const alerts = await fetchCrossSurfaceAlerts();
+      setCrossAlerts(alerts);
+    } catch {
+      // Non-fatal: the graph is still usable without the alert overlay.
+      setCrossAlerts([]);
+    }
+  }, []);
+
   useEffect(() => {
     void loadGraph();
   }, [loadGraph]);
+
+  // Poll cross-surface alerts so a freshly-fired CROSS_00x lights up the graph
+  // without a manual refresh.
+  useEffect(() => {
+    void loadAlerts();
+    const timer = setInterval(() => void loadAlerts(), 4000);
+    return () => clearInterval(timer);
+  }, [loadAlerts]);
 
   const nodesByName = useMemo(() => {
     const map = new Map<string, GraphNode>();
@@ -139,6 +171,40 @@ export default function GraphPage(): JSX.Element {
         ? graph.edges.find((e) => e.id === selectedEdgeId) ?? null
         : null,
     [selectedEdgeId, graph.edges],
+  );
+
+  // Union of all nodes/edges implicated by active cross-surface incidents.
+  const crossSurfaceNodeIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const alert of crossAlerts) {
+      for (const id of alert.node_ids) {
+        set.add(id);
+      }
+    }
+    return [...set];
+  }, [crossAlerts]);
+
+  const crossSurfaceEdgeIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const alert of crossAlerts) {
+      for (const id of edgeIdsAlongPath(alert.node_ids, graph.edges)) {
+        set.add(id);
+      }
+    }
+    return [...set];
+  }, [crossAlerts, graph.edges]);
+
+  const repoNodes = useMemo(
+    () =>
+      sortedNodes.filter(
+        (n) => n.source === "web2" && n.type === "github_repo",
+      ),
+    [sortedNodes],
+  );
+
+  const contractNodes = useMemo(
+    () => sortedNodes.filter((n) => n.source === "web3"),
+    [sortedNodes],
   );
 
   function handleSearch(event: React.FormEvent): void {
@@ -224,6 +290,54 @@ export default function GraphPage(): JSX.Element {
     }
   }
 
+  async function handleSimulateAnomaly(): Promise<void> {
+    if (!simRepoId) {
+      return;
+    }
+    setSimBusy(true);
+    setSimMessage(null);
+    setError(null);
+    try {
+      await simulateGithubAnomaly(simRepoId);
+      setSimMessage(
+        "GitHub anomaly injected. If this repo DEPLOYS_TO a contract, trigger a deployment to that contract within 4h to fire CROSS_002.",
+      );
+      await loadAlerts();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to inject anomaly");
+    } finally {
+      setSimBusy(false);
+    }
+  }
+
+  async function handleSimulateDeployment(): Promise<void> {
+    if (!simContractId) {
+      return;
+    }
+    setSimBusy(true);
+    setSimMessage(null);
+    setError(null);
+    try {
+      const result = await recordContractDeployment(simContractId, {
+        txHash: `0xsim${Date.now().toString(16)}`,
+      });
+      if (result.cross_incident) {
+        setSimMessage(
+          `CROSS_002 fired — critical cross-surface incident ${result.cross_incident.id.slice(0, 8)} raised. See the red path below.`,
+        );
+      } else {
+        setSimMessage(
+          "Deployment recorded. No repo that DEPLOYS_TO this contract had a GitHub anomaly in the last 4h — no CROSS_002.",
+        );
+      }
+      await Promise.all([loadGraph(), loadAlerts()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to record deployment");
+    } finally {
+      setSimBusy(false);
+    }
+  }
+
   const inputClass =
     "w-full rounded-lg border border-surface-border bg-surface px-3 py-2 text-sm text-white placeholder:text-gray-600 focus:border-accent focus:outline-none";
   const labelClass =
@@ -253,6 +367,36 @@ export default function GraphPage(): JSX.Element {
           <p className="mb-4 rounded-lg border border-status-offline/30 bg-status-offline/10 px-4 py-3 text-sm text-status-offline">
             {error}
           </p>
+        )}
+
+        {crossAlerts.length > 0 && (
+          <div className="mb-6 rounded-xl border border-red-500/50 bg-red-500/10 px-5 py-4">
+            <div className="flex items-center gap-2">
+              <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500 shadow-[0_0_12px_#ef4444]" />
+              <p className="font-mono text-sm font-semibold uppercase tracking-wide text-red-400">
+                Cross-Surface Alert · {crossAlerts.length} active
+              </p>
+            </div>
+            <ul className="mt-3 space-y-1.5">
+              {crossAlerts.map((alert) => (
+                <li key={alert.incident_id} className="text-sm text-gray-200">
+                  <span className="font-mono text-xs font-semibold text-red-400">
+                    {alert.rule}
+                  </span>{" "}
+                  <span className="text-white">{alert.web2_entity_name}</span>
+                  <span className="text-gray-500"> (web2) ↔ </span>
+                  <span className="text-white">{alert.web3_entity_name}</span>
+                  <span className="text-gray-500"> (web3)</span>
+                  <Link
+                    href="/incidents"
+                    className="ml-2 text-xs text-accent hover:underline"
+                  >
+                    view evidence →
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
 
         <div className="mb-6 grid gap-4 lg:grid-cols-3">
@@ -415,6 +559,72 @@ export default function GraphPage(): JSX.Element {
           </form>
         </div>
 
+        {/* Cross-surface simulation (Week 8) */}
+        <div className="mb-6 rounded-xl border border-red-500/20 bg-surface-raised p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <span className={labelClass}>Cross-surface simulation</span>
+            <span className="font-mono text-[10px] uppercase tracking-widest text-red-400/70">
+              CROSS_002 demo
+            </span>
+          </div>
+          <p className="mb-3 text-xs text-gray-500">
+            Link a repo to a contract with a <span className="font-mono text-gray-400">DEPLOYS_TO</span>{" "}
+            edge above, then: 1) inject a GitHub anomaly on the repo, 2) trigger a
+            deployment to the contract within 4h. CROSS_002 fires automatically.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="flex gap-2">
+              <select
+                value={simRepoId}
+                onChange={(e) => setSimRepoId(e.target.value)}
+                className={inputClass}
+              >
+                <option value="">Repo (web2)…</option>
+                {repoNodes.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={simBusy || !simRepoId}
+                onClick={() => void handleSimulateAnomaly()}
+                className="shrink-0 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-50"
+              >
+                1 · Anomaly
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <select
+                value={simContractId}
+                onChange={(e) => setSimContractId(e.target.value)}
+                className={inputClass}
+              >
+                <option value="">Contract (web3)…</option>
+                {contractNodes.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={simBusy || !simContractId}
+                onClick={() => void handleSimulateDeployment()}
+                className="shrink-0 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300 transition hover:bg-red-500/20 disabled:opacity-50"
+              >
+                2 · Deploy
+              </button>
+            </div>
+          </div>
+          {simMessage && (
+            <p className="mt-3 rounded-lg border border-surface-border bg-surface px-3 py-2 text-xs text-gray-300">
+              {simMessage}
+            </p>
+          )}
+        </div>
+
         {/* Selected edge actions */}
         {selectedEdge && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/5 px-4 py-3">
@@ -460,6 +670,8 @@ export default function GraphPage(): JSX.Element {
               centerNodeId={centerNodeId}
               highlightedNodeIds={highlightedNodeIds}
               highlightedEdgeIds={highlightedEdgeIds}
+              crossSurfaceNodeIds={crossSurfaceNodeIds}
+              crossSurfaceEdgeIds={crossSurfaceEdgeIds}
               onEdgeSelect={setSelectedEdgeId}
             />
           )}
@@ -479,6 +691,10 @@ export default function GraphPage(): JSX.Element {
           </span>
           <span className="flex items-center gap-2">
             <span className="h-0.5 w-5 bg-status-online" /> shortest path
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="h-0.5 w-5 animate-pulse bg-status-offline" />{" "}
+            cross-surface incident
           </span>
           <span className="text-gray-500">Tap an edge to delete it.</span>
         </div>

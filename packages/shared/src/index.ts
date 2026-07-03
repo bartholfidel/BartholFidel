@@ -179,6 +179,7 @@ export type IncidentStatusAction = "confirm" | "false_positive";
 export type RelationshipType =
   | "DEPENDS_ON" // npm_package -> npm_package (dependent -> dependency)
   | "DEPLOYED" // eoa_wallet -> smart_contract (deployer -> contract)
+  | "DEPLOYS_TO" // github_repo (web2) -> smart_contract (web3): source code deploys to contract
   | "CROSS_SURFACE" // manual cross-surface link
   | "RELATED"; // generic manual link
 
@@ -231,6 +232,101 @@ export interface CreateRelationshipBody {
   target_entity_id: string;
   relationship_type: RelationshipType | string;
   confidence?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Week 8 — cross-surface incident correlation
+// ---------------------------------------------------------------------------
+
+/** Cross-surface correlation rules (web2 <-> web3). */
+export type CrossSurfacePattern = "CROSS_001" | "CROSS_002";
+
+/** Attack patterns that identify a cross-surface incident. */
+export const CROSS_SURFACE_PATTERNS: CrossSurfacePattern[] = [
+  "CROSS_001",
+  "CROSS_002",
+];
+
+/** True when an attack pattern denotes a cross-surface incident. */
+export function isCrossSurfacePattern(
+  pattern: string | null,
+): pattern is CrossSurfacePattern {
+  return pattern === "CROSS_001" || pattern === "CROSS_002";
+}
+
+/** One event on the correlated timeline of a cross-surface incident. */
+export interface CrossSurfaceTimelineEntry {
+  timestamp: string;
+  surface: string;
+  entity_id: string;
+  entity_name: string;
+  /** e.g. "github_anomaly", "contract_deployment", "incident" */
+  kind: string;
+  detail: string;
+}
+
+/** An entity implicated in a cross-surface incident, tagged with its surface. */
+export interface CrossSurfaceParticipant {
+  role: "web2" | "web3";
+  surface: string;
+  entity: Entity;
+}
+
+/**
+ * Evidence chain for a cross-surface incident, assembled on demand:
+ * the entities on each surface, the Neo4j relationship path between them,
+ * and the chronological timeline of correlated events.
+ * GET /api/incidents/:id/evidence
+ */
+export interface CrossSurfaceEvidence {
+  incident_id: string;
+  rule: CrossSurfacePattern;
+  tier: IncidentTier;
+  status: IncidentStatus;
+  created_at: string;
+  participants: CrossSurfaceParticipant[];
+  /** Ordered entities along the relationship path (from Neo4j). */
+  path: Entity[];
+  /** Relationship type joining each consecutive pair on the path. */
+  path_edges: string[];
+  /** Correlated events, oldest first. */
+  timeline: CrossSurfaceTimelineEntry[];
+}
+
+/**
+ * Compact descriptor of an active cross-surface incident, used by the graph
+ * page to draw the red alert path and banner. GET /api/cross-surface/alerts
+ */
+export interface CrossSurfaceAlert {
+  incident_id: string;
+  rule: CrossSurfacePattern;
+  tier: IncidentTier;
+  status: IncidentStatus;
+  created_at: string;
+  /** The two implicated entity ids (web2, web3), plus any intermediate path nodes. */
+  node_ids: string[];
+  web2_entity_id: string;
+  web2_entity_name: string;
+  web3_entity_id: string;
+  web3_entity_name: string;
+}
+
+/** POST /api/cross-surface/github-anomaly — simulate a GitHub anomaly on a repo. */
+export interface SimulateGithubAnomalyBody {
+  entity_id: string;
+}
+
+/** POST /api/cross-surface/deployment — record a deployment to a watched contract. */
+export interface RecordDeploymentBody {
+  entity_id: string;
+  tx_hash?: string;
+  deployer?: string;
+}
+
+/** Result of recording a deployment: the CROSS_002 incident if one fired. */
+export interface RecordDeploymentResult {
+  recorded: true;
+  cross_incident: Incident | null;
 }
 
 /** Standard API success wrapper */

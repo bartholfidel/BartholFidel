@@ -1,5 +1,6 @@
 import type { Entity, TriggeredMetric } from "@bartholfidel/shared";
 import { createPatternIncident } from "../repositories/github.repository.js";
+import { evaluateCrossSurface001 } from "./cross-surface.js";
 
 function buildTriggeredMetric(
   metric: string,
@@ -37,6 +38,7 @@ export async function evaluateWeb3HighValuePendingTx(
       { type: "pending_tx", tx_hash: txHash, from, to, value_usd: valueUsd },
     ],
   });
+  void evaluateCrossSurface001(entity.id);
 }
 
 export async function evaluateWeb3ContractEventAttack(
@@ -61,6 +63,7 @@ export async function evaluateWeb3ContractEventAttack(
         { event: eventName, tx_hash: txHash, from, to, value_usd: valueUsd },
       ],
     });
+    void evaluateCrossSurface001(entity.id);
     return;
   }
 
@@ -81,6 +84,7 @@ export async function evaluateWeb3ContractEventAttack(
         { event: eventName, tx_hash: txHash, value_usd: valueUsd },
       ],
     });
+    void evaluateCrossSurface001(entity.id);
   }
 }
 
@@ -103,4 +107,5 @@ export async function evaluateWeb3FlashLoanSignal(
       { type: "lending_signal", method, tx_hash: txHash, value_usd: valueUsd },
     ],
   });
+  void evaluateCrossSurface001(entity.id);
 }

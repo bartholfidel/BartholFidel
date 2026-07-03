@@ -11,6 +11,10 @@ interface GraphCanvasProps {
   centerNodeId: string | null;
   highlightedNodeIds: string[];
   highlightedEdgeIds: string[];
+  /** Nodes on an active cross-surface incident path (drawn red). */
+  crossSurfaceNodeIds: string[];
+  /** Edges on an active cross-surface incident path (pulsing red). */
+  crossSurfaceEdgeIds: string[];
   onEdgeSelect: (edgeId: string | null) => void;
 }
 
@@ -122,6 +126,26 @@ const STYLESHEET: StylesheetStyle[] = [
     selector: ".faded",
     style: { opacity: 0.2 },
   },
+  // Cross-surface incident nodes — solid red ring, above everything.
+  {
+    selector: "node.cross-alert",
+    style: {
+      "border-color": COLOR.offline,
+      "border-width": 5,
+      "z-index": 1000,
+    },
+  },
+  // Cross-surface incident edge — red; width/opacity are animated for a pulse.
+  {
+    selector: "edge.cross-alert",
+    style: {
+      "line-color": COLOR.offline,
+      "target-arrow-color": COLOR.offline,
+      color: COLOR.offline,
+      width: 4,
+      "z-index": 1000,
+    },
+  },
 ];
 
 // animate:false on purpose — an animated cose layout leaves animation frames
@@ -142,6 +166,8 @@ export default function GraphCanvas({
   centerNodeId,
   highlightedNodeIds,
   highlightedEdgeIds,
+  crossSurfaceNodeIds,
+  crossSurfaceEdgeIds,
   onEdgeSelect,
 }: GraphCanvasProps): JSX.Element {
   const cyRef = useRef<Core | null>(null);
@@ -191,6 +217,49 @@ export default function GraphCanvas({
       e.addClass(edgeSet.has(e.id()) ? "highlighted" : "faded");
     });
   }, [highlightedNodeIds, highlightedEdgeIds]);
+
+  // Cross-surface incident: flag nodes/edges red and pulse the edges so the
+  // implicated connection is impossible to miss.
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy) {
+      return;
+    }
+    cy.elements().removeClass("cross-alert");
+
+    const nodeSet = new Set(crossSurfaceNodeIds);
+    const edgeSet = new Set(crossSurfaceEdgeIds);
+    const alertEdges = cy.edges().filter((e) => edgeSet.has(e.id()));
+    cy.nodes().forEach((n) => {
+      if (nodeSet.has(n.id())) {
+        n.addClass("cross-alert");
+      }
+    });
+    alertEdges.addClass("cross-alert");
+
+    if (edgeSet.size === 0 && nodeSet.size === 0) {
+      return;
+    }
+
+    // Drive a red pulse by toggling edge width/opacity on an interval.
+    let big = false;
+    const pulse = setInterval(() => {
+      big = !big;
+      alertEdges.style({
+        width: big ? 9 : 3,
+        opacity: big ? 1 : 0.55,
+      });
+    }, 550);
+
+    return () => {
+      clearInterval(pulse);
+      const stillThere = cyRef.current;
+      if (stillThere) {
+        alertEdges.removeStyle("width opacity");
+        stillThere.elements().removeClass("cross-alert");
+      }
+    };
+  }, [crossSurfaceNodeIds, crossSurfaceEdgeIds, nodes, edges]);
 
   return (
     <CytoscapeComponent

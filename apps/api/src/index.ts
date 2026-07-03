@@ -18,6 +18,7 @@ import {
   startWeb3StreamScheduler,
   stopWeb3StreamScheduler,
 } from "./queues/web3.queue.js";
+import { crossSurfaceRouter } from "./routes/cross-surface.js";
 import { entitiesRouter } from "./routes/entities.js";
 import { graphRouter } from "./routes/graph.js";
 import { healthRouter } from "./routes/health.js";
@@ -74,6 +75,7 @@ async function bootstrap(): Promise<void> {
   app.use("/api", entitiesRouter);
   app.use("/api", incidentsRouter);
   app.use("/api", graphRouter);
+  app.use("/api", crossSurfaceRouter);
 
   app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
     console.error("[api] unhandled error:", err);
