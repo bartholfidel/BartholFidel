@@ -113,10 +113,12 @@ export async function evaluateCrossSurface002ForDeployment(params: {
     if (!anomaly) {
       continue;
     }
-    // The anomaly must precede the deployment (compromise, then ship).
-    if (anomaly.timestamp.getTime() > params.deploymentTimestamp.getTime()) {
-      continue;
-    }
+    // Ordering ("compromise, then ship") is enforced by the recency window
+    // above: the anomaly lookup is backward-looking from the DB clock
+    // (NOW() - window), so a matched anomaly already precedes this deployment
+    // event. We deliberately avoid comparing the anomaly's DB timestamp against
+    // a caller-supplied deployment timestamp — those come from different clocks
+    // (DB vs Node vs on-chain block time) and skew would cause false negatives.
 
     const deployDetail = params.txHash
       ? `Deployment ${params.txHash}${params.deployer ? ` by ${params.deployer}` : ""}`
