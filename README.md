@@ -117,6 +117,68 @@ docker exec -it bartholfidel-postgres psql -U bartholfidel -d bartholfidel -c "\
 - `/dashboard` shows **BartholFidel** with **System Online** when the API is healthy
 - All database tables exist and are queryable after `npm run migrate`
 
+## Week 8 — Cross-surface incident correlation
+
+Week 8 correlates signals **across** the web2 and web3 surfaces. A new
+`DEPLOYS_TO` relationship (a `github_repo` → a `smart_contract`) bridges the two
+surfaces in the graph, and two rules escalate connected activity into
+cross-surface incidents:
+
+| Rule | Trigger | Tier |
+|------|---------|------|
+| **CROSS_001** | Two graph-connected entities on **different** surfaces each have an active incident within 24h | `warning` |
+| **CROSS_002** | A **GitHub anomaly** on a repo that `DEPLOYS_TO` a contract, **followed by a deployment** to that contract within **4h** | `critical` |
+
+A cross-surface incident is a normal `incidents` row anchored on the impacted
+web3 entity, with `attack_pattern` = `CROSS_001`/`CROSS_002` and the full
+evidence chain (both entities + correlated timeline) in `corroborating_signals`.
+The relationship **path** in the evidence chain is computed from Neo4j.
+
+### New endpoints
+
+| Method & path | Purpose |
+|---------------|---------|
+| `GET /api/incidents/:id/evidence` | Evidence chain: entities per surface, Neo4j relationship path, chronological timeline |
+| `GET /api/cross-surface/alerts` | Active cross-surface incidents (drives the graph banner + red path) |
+| `POST /api/cross-surface/github-anomaly` | Simulate a GitHub anomaly on a repo (`{ entity_id }`) |
+| `POST /api/cross-surface/deployment` | Record a deployment to a watched contract (`{ entity_id, tx_hash?, deployer? }`) — evaluates CROSS_002 |
+
+> **Live vs. simulated.** Live on-chain **contract-deployment** detection is not
+> wired in this repo (the Web3 stream watches EOA wallets, not contract
+> deployments). `POST /api/cross-surface/deployment` is the ingestion hook that a
+> real detector *or* the demo calls; recording an event there triggers CROSS_002.
+> `POST /api/cross-surface/github-anomaly` injects a repeatable web2 anomaly
+> (equivalent to the live GitHub poller/webhook raising `SUPPLY_CHAIN_001`).
+
+### Reproducing the Week 8 success criteria
+
+1. Add a `github_repo` (web2) and a `smart_contract` (web3) entity on `/entities`.
+2. On `/graph`, link them with a **`DEPLOYS_TO`** edge (repo → contract) via
+   *Link entities*.
+3. In the **Cross-surface simulation** panel: **1 · Anomaly** on the repo, then
+   **2 · Deploy** on the contract (within 4h).
+4. `CROSS_002` fires automatically → a **Cross-Surface Alert** banner appears, the
+   repo↔contract edge **pulses red**, and `/incidents` shows the incident with its
+   full evidence chain (surfaces, Neo4j path, timeline).
+
+Equivalent via API:
+
+```bash
+# 1) link repo -> contract
+curl -X POST localhost:4000/api/graph/relationships \
+  -H 'content-type: application/json' \
+  -d '{"source_entity_id":"<REPO_ID>","target_entity_id":"<CONTRACT_ID>","relationship_type":"DEPLOYS_TO"}'
+
+# 2) GitHub anomaly on the repo
+curl -X POST localhost:4000/api/cross-surface/github-anomaly \
+  -H 'content-type: application/json' -d '{"entity_id":"<REPO_ID>"}'
+
+# 3) deployment to the contract (within 4h) -> CROSS_002 fires
+curl -X POST localhost:4000/api/cross-surface/deployment \
+  -H 'content-type: application/json' \
+  -d '{"entity_id":"<CONTRACT_ID>","tx_hash":"0xabc"}'
+```
+
 ## License
 
 Proprietary by BartholFidel. All rights reserved.

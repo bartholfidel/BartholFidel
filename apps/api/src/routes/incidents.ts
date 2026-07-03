@@ -1,6 +1,7 @@
 import type {
   ApiErrorResponse,
   ApiSuccessResponse,
+  CrossSurfaceEvidence,
   Incident,
   IncidentStatusAction,
   IncidentTierCounts,
@@ -14,6 +15,7 @@ import {
   listIncidents,
   updateIncidentStatus,
 } from "../repositories/incidents.repository.js";
+import { buildCrossSurfaceEvidence } from "../services/cross-surface.evidence.js";
 
 export const incidentsRouter = Router();
 
@@ -75,6 +77,37 @@ incidentsRouter.get(
     } catch (error) {
       console.error("[incidents] payload failed:", error);
       res.status(500).json({ success: false, error: "Failed to fetch payload" });
+    }
+  },
+);
+
+/** GET /api/incidents/:id/evidence — cross-surface evidence chain */
+incidentsRouter.get(
+  "/incidents/:id/evidence",
+  async (
+    req: Request<{ id: string }>,
+    res: Response<ApiSuccessResponse<CrossSurfaceEvidence> | ApiErrorResponse>,
+  ) => {
+    try {
+      const incident = await getIncidentById(req.params.id);
+      if (!incident) {
+        res.status(404).json({ success: false, error: "Incident not found" });
+        return;
+      }
+      const evidence = await buildCrossSurfaceEvidence(incident);
+      if (!evidence) {
+        res.status(400).json({
+          success: false,
+          error: "Incident is not a cross-surface incident",
+        });
+        return;
+      }
+      res.json({ success: true, data: evidence });
+    } catch (error) {
+      console.error("[incidents] evidence failed:", error);
+      res
+        .status(500)
+        .json({ success: false, error: "Failed to build evidence chain" });
     }
   },
 );

@@ -2,6 +2,7 @@ import type { IncidentTier, TriggeredMetric } from "@bartholfidel/shared";
 import { getEntityById } from "../repositories/entities.repository.js";
 import { getRecentAnomaliesForEntity } from "../repositories/anomalies.repository.js";
 import { createIncident } from "../repositories/incidents.repository.js";
+import { evaluateCrossSurface001 } from "./cross-surface.js";
 
 const INCIDENT_CORRELATION_MINUTES = 15;
 const SINGLE_METRIC_CRITICAL_Z = 4.5;
@@ -110,6 +111,8 @@ export async function evaluateIncidentFromAnomalies(params: {
   console.log(
     `[scorer] incident entity=${params.entityId} composite=${compositeScore} tier=${tier}`,
   );
+
+  void evaluateCrossSurface001(params.entityId);
 }
 
 function inferAttackPattern(metrics: TriggeredMetric[]): string | null {

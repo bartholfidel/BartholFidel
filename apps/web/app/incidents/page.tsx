@@ -1,9 +1,15 @@
 "use client";
 
-import type { Incident, RawPayloadSummary } from "@bartholfidel/shared";
+import type {
+  CrossSurfaceEvidence,
+  Incident,
+  RawPayloadSummary,
+} from "@bartholfidel/shared";
+import { isCrossSurfacePattern } from "@bartholfidel/shared";
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import {
+  fetchIncidentEvidence,
   fetchIncidentPayload,
   fetchIncidents,
   updateIncidentStatus,
@@ -45,12 +51,112 @@ function tierBadgeClass(tier: string): string {
   }
 }
 
+function EvidenceChain({
+  evidence,
+}: {
+  evidence: CrossSurfaceEvidence | null | undefined;
+}): JSX.Element {
+  if (evidence === undefined) {
+    return (
+      <p className="rounded border border-surface-border bg-surface p-3 text-xs text-gray-500">
+        Loading evidence chain…
+      </p>
+    );
+  }
+  if (evidence === null) {
+    return (
+      <p className="rounded border border-surface-border bg-surface p-3 text-xs text-gray-500">
+        Evidence chain unavailable.
+      </p>
+    );
+  }
+
+  return (
+    <div className="mb-6 rounded-lg border border-red-500/30 bg-red-500/5 p-4">
+      <h3 className="mb-3 flex items-center gap-2 font-mono text-xs uppercase text-red-400">
+        <span className="h-2 w-2 rounded-full bg-red-500" />
+        Cross-Surface Evidence · {evidence.rule}
+      </h3>
+
+      {/* Entities implicated on each surface */}
+      <div className="mb-4 grid gap-3 sm:grid-cols-2">
+        {evidence.participants.map((p) => (
+          <div
+            key={p.entity.id}
+            className="rounded border border-surface-border bg-surface px-3 py-2"
+          >
+            <p className="font-mono text-[10px] uppercase tracking-wide text-gray-500">
+              {p.role} · {p.surface}
+            </p>
+            <Link
+              href={`/entities/${p.entity.id}`}
+              className="text-sm font-medium text-white hover:text-accent"
+            >
+              {p.entity.name}
+            </Link>
+            {p.entity.address && (
+              <p className="break-all font-mono text-[10px] text-gray-500">
+                {p.entity.address}
+              </p>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* Relationship path from Neo4j */}
+      <div className="mb-4">
+        <p className="mb-1 font-mono text-[10px] uppercase tracking-wide text-gray-500">
+          Relationship path (Neo4j)
+        </p>
+        <p className="flex flex-wrap items-center gap-1.5 font-mono text-xs text-gray-300">
+          {evidence.path.map((node, i) => (
+            <Fragment key={node.id}>
+              <span className="rounded bg-surface px-2 py-0.5 text-white">
+                {node.name}
+              </span>
+              {i < evidence.path.length - 1 && (
+                <span className="text-red-400">
+                  ─{evidence.path_edges[i] ?? "?"}→
+                </span>
+              )}
+            </Fragment>
+          ))}
+        </p>
+      </div>
+
+      {/* Chronological timeline */}
+      <div>
+        <p className="mb-1 font-mono text-[10px] uppercase tracking-wide text-gray-500">
+          Timeline
+        </p>
+        <ol className="space-y-1.5 border-l border-red-500/30 pl-4">
+          {evidence.timeline.map((entry, i) => (
+            <li key={`${entry.timestamp}-${i}`} className="relative text-xs">
+              <span className="absolute -left-[21px] top-1 h-2 w-2 rounded-full bg-red-500" />
+              <span className="font-mono text-gray-500">
+                {new Date(entry.timestamp).toLocaleString()}
+              </span>{" "}
+              <span className="font-mono text-[10px] uppercase text-red-400">
+                {entry.surface}
+              </span>
+              <span className="block text-gray-300">{entry.detail}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </div>
+  );
+}
+
 export default function IncidentsPage(): JSX.Element {
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [payloads, setPayloads] = useState<Record<string, RawPayloadSummary | null>>({});
+  const [evidence, setEvidence] = useState<
+    Record<string, CrossSurfaceEvidence | null>
+  >({});
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
   const loadIncidents = useCallback(async () => {
@@ -82,6 +188,17 @@ export default function IncidentsPage(): JSX.Element {
         setPayloads((prev) => ({ ...prev, [incident.id]: summary }));
       } catch {
         setPayloads((prev) => ({ ...prev, [incident.id]: null }));
+      }
+    }
+    if (
+      isCrossSurfacePattern(incident.attack_pattern) &&
+      !(incident.id in evidence)
+    ) {
+      try {
+        const chain = await fetchIncidentEvidence(incident.id);
+        setEvidence((prev) => ({ ...prev, [incident.id]: chain }));
+      } catch {
+        setEvidence((prev) => ({ ...prev, [incident.id]: null }));
       }
     }
   }
@@ -183,6 +300,9 @@ export default function IncidentsPage(): JSX.Element {
                     {expandedId === incident.id && (
                       <tr key={`${incident.id}-detail`} className="bg-surface/30">
                         <td colSpan={7} className="px-6 py-5">
+                          {isCrossSurfacePattern(incident.attack_pattern) && (
+                            <EvidenceChain evidence={evidence[incident.id]} />
+                          )}
                           <div className="grid gap-6 lg:grid-cols-2">
                             <div>
                               <h3 className="mb-2 font-mono text-xs uppercase text-gray-500">

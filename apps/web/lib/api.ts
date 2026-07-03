@@ -3,6 +3,8 @@ import type {
   ApiSuccessResponse,
   CreateEntityBody,
   CreateRelationshipBody,
+  CrossSurfaceAlert,
+  CrossSurfaceEvidence,
   Entity,
   EntityDetailResponse,
   EntityGraph,
@@ -11,6 +13,7 @@ import type {
   IncidentStatusAction,
   IncidentTierCounts,
   RawPayloadSummary,
+  RecordDeploymentResult,
   ShortestPathResponse,
   UpdateEntityBody,
 } from "@bartholfidel/shared";
@@ -189,6 +192,73 @@ export async function updateIncidentStatus(
   );
   if (!response.ok || !body.success) {
     throw new Error(getErrorMessage(body, "Failed to update incident"));
+  }
+  return body.data;
+}
+
+export async function fetchIncidentEvidence(
+  incidentId: string,
+): Promise<CrossSurfaceEvidence> {
+  const response = await fetch(
+    `${apiBase()}/api/incidents/${incidentId}/evidence`,
+    { cache: "no-store" },
+  );
+  const body = await parseJson<
+    ApiSuccessResponse<CrossSurfaceEvidence> | ApiErrorResponse
+  >(response);
+  if (!response.ok || !body.success) {
+    throw new Error(getErrorMessage(body, "Failed to fetch evidence chain"));
+  }
+  return body.data;
+}
+
+export async function fetchCrossSurfaceAlerts(): Promise<CrossSurfaceAlert[]> {
+  const response = await fetch(`${apiBase()}/api/cross-surface/alerts`, {
+    cache: "no-store",
+  });
+  const body = await parseJson<
+    ApiSuccessResponse<CrossSurfaceAlert[]> | ApiErrorResponse
+  >(response);
+  if (!response.ok || !body.success) {
+    throw new Error(getErrorMessage(body, "Failed to fetch cross-surface alerts"));
+  }
+  return body.data;
+}
+
+export async function simulateGithubAnomaly(
+  entityId: string,
+): Promise<void> {
+  const response = await fetch(`${apiBase()}/api/cross-surface/github-anomaly`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ entity_id: entityId }),
+  });
+  const body = await parseJson<
+    ApiSuccessResponse<{ entity_id: string }> | ApiErrorResponse
+  >(response);
+  if (!response.ok || !body.success) {
+    throw new Error(getErrorMessage(body, "Failed to simulate GitHub anomaly"));
+  }
+}
+
+export async function recordContractDeployment(
+  entityId: string,
+  options?: { txHash?: string; deployer?: string },
+): Promise<RecordDeploymentResult> {
+  const response = await fetch(`${apiBase()}/api/cross-surface/deployment`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      entity_id: entityId,
+      tx_hash: options?.txHash,
+      deployer: options?.deployer,
+    }),
+  });
+  const body = await parseJson<
+    ApiSuccessResponse<RecordDeploymentResult> | ApiErrorResponse
+  >(response);
+  if (!response.ok || !body.success) {
+    throw new Error(getErrorMessage(body, "Failed to record deployment"));
   }
   return body.data;
 }
